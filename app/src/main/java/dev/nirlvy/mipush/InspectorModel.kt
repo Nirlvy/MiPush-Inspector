@@ -16,16 +16,18 @@ class InspectorModel internal constructor(
     private val inventory: suspend () -> Pair<Scan, List<Target>>,
     private val complete: suspend (Scan, List<Target>) -> Scan,
     private val clear: suspend (AppRecord, Boolean) -> ClearActionResult,
-    private val globalTest: suspend (FrameworkInfo) -> DiagnosticReport,
-    private val appTest: suspend (AppRecord, FrameworkInfo) -> DiagnosticReport,
+    private val frameworkCheck: suspend (FrameworkInfo) -> DiagnosticReport,
+    private val appChannelCheck: suspend (AppRecord, FrameworkInfo) -> DiagnosticReport,
+    private val localNotificationTest: () -> DiagnosticStep,
     scope: CoroutineScope? = null
 ) : ViewModel() {
     constructor(application: Application) : this(
         inventory = { scanInventory(application) },
         complete = { scan, targets -> completeScan(application, scan, targets) },
         clear = { app, forceStop -> clearRegistration(application, app.pkg, app.uid, forceStop) },
-        globalTest = { framework -> runGlobalPushTest(application, framework) },
-        appTest = { app, framework -> runAppPushTest(application, app, framework) }
+        frameworkCheck = { framework -> runFrameworkDiagnostics(application, framework) },
+        appChannelCheck = { app, framework -> runAppChannelDiagnostics(application, app, framework) },
+        localNotificationTest = { postLocalTestNotification(application) }
     )
 
     private val workScope = scope ?: viewModelScope
@@ -43,6 +45,8 @@ class InspectorModel internal constructor(
         private set
     var globalReport by mutableStateOf<DiagnosticReport?>(null)
         private set
+    var localNotificationResult by mutableStateOf<DiagnosticStep?>(null)
+        private set
     var appReports by mutableStateOf<Map<String, DiagnosticReport>>(emptyMap())
         private set
     var clearFeedback by mutableStateOf<Map<String, ClearActionResult>>(emptyMap())
@@ -54,6 +58,8 @@ class InspectorModel internal constructor(
         if (busy || actionBusy) return
         val generation = ++scanGeneration
         phase = ScanPhase.INVENTORY
+        appReports = emptyMap()
+        globalReport = null
         error = null
         workScope.launch {
             try {
@@ -97,6 +103,7 @@ class InspectorModel internal constructor(
         } catch (_: Exception) {
             ClearActionResult(ClearStatus.UNKNOWN, 0, "无法确认清除结果，请刷新后查看注册状态。", null)
         }
+        appReports = appReports - app.pkg
         result.updatedObservation?.let { observation ->
             scanGeneration++
             if (busy) newerObservations[app.pkg to app.uid] = observation
@@ -110,15 +117,35 @@ class InspectorModel internal constructor(
         clearFeedback = clearFeedback + (app.pkg to result)
     }
 
-    fun runGlobalTest() {
-        val framework = snapshot?.framework ?: return
-        launchAction { globalReport = diagnosticReport("当前 Android 用户") { globalTest(framework) } }
-    }
-
-    fun runAppTest(app: AppRecord) {
+    fun runFrameworkCheck() {
+        if (busy) return
         val framework = snapshot?.framework ?: return
         launchAction {
-            appReports = appReports + (app.pkg to diagnosticReport(app.label) { appTest(app, framework) })
+            globalReport = diagnosticReport("框架诊断", "当前 Android 用户", FRAMEWORK_DIAGNOSTIC_NOTE) {
+                frameworkCheck(framework)
+            }
+        }
+    }
+
+    fun runLocalNotificationTest() = launchAction {
+        localNotificationResult = try {
+            localNotificationTest()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            DiagnosticStep("本机通知栏测试", "无法提交通知，请重试。", StepStatus.WARN)
+        }
+    }
+
+    fun runAppChannelCheck(app: AppRecord) {
+        if (busy) return
+        val scan = snapshot ?: return
+        val current = scan.apps.find { it.pkg == app.pkg && it.uid == app.uid } ?: return
+        launchAction {
+            val report = diagnosticReport("通道诊断", current.label, APP_DIAGNOSTIC_NOTE) {
+                appChannelCheck(current, scan.framework)
+            }
+            appReports = appReports + (app.pkg to report)
         }
     }
 
@@ -134,13 +161,15 @@ class InspectorModel internal constructor(
         }
     }
 
-    private suspend fun diagnosticReport(subtitle: String, test: suspend () -> DiagnosticReport): DiagnosticReport =
+    private suspend fun diagnosticReport(
+        title: String, subtitle: String, note: String, test: suspend () -> DiagnosticReport
+    ): DiagnosticReport =
         try {
             test()
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            DiagnosticReport("推送诊断", subtitle,
-                listOf(DiagnosticStep("诊断未完成", "无法完成本机检查，请重试。", StepStatus.WARN)), DIAGNOSTIC_NOTE)
+            DiagnosticReport(title, subtitle,
+                listOf(DiagnosticStep("诊断未完成", "无法完成本机检查，请重试。", StepStatus.WARN)), note)
         }
 }

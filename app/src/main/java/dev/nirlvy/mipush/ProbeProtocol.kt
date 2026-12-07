@@ -6,6 +6,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal val packageNamePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*")
+
 fun parseScanLine(line: String, expectedPackages: Set<String>): Pair<String, Observation>? {
     val fields = line.split('\t')
     if (fields.size !in 2..3 || fields[0] !in expectedPackages) return null
@@ -65,6 +67,77 @@ fun formatPrefsTimestamp(
 }
 
 enum class ServiceState { OBSERVED, NOT_OBSERVED, UNAVAILABLE }
+
+enum class AppOpsMode { ALLOW, IGNORE, DENY, DEFAULT, NO_OPS, UNAVAILABLE }
+
+fun parseAppOpsMode(output: String, expectedOp: String): AppOpsMode {
+    val opPrefix = "$expectedOp:"
+    val uidPrefix = "Uid mode:"
+    val defaultPrefix = "Default mode:"
+    var uidMode: AppOpsMode? = null
+    var packageMode: AppOpsMode? = null
+    var sawDefault = false
+    var noOps = false
+    for (raw in output.lineSequence()) {
+        val line = raw.trim()
+        if (line.contains("permission denial", ignoreCase = true) ||
+            line.contains("permission denied", ignoreCase = true) ||
+            line.contains("unknown op", ignoreCase = true) ||
+            line.startsWith("Error:", ignoreCase = true) ||
+            line.contains("SecurityException")
+        ) return AppOpsMode.UNAVAILABLE
+
+        when {
+            line.startsWith(opPrefix) ->
+                packageMode = parseModeToken(line.removePrefix(opPrefix)) ?: return AppOpsMode.UNAVAILABLE
+            line.startsWith(uidPrefix) -> {
+                val uidRow = line.removePrefix(uidPrefix).trimStart()
+                // Android also prints "Uid mode: <operation>: <mode>".
+                if (':' in modeToken(uidRow) && !uidRow.startsWith(opPrefix)) continue
+                uidMode = parseModeToken(uidRow.removePrefix(opPrefix)) ?: return AppOpsMode.UNAVAILABLE
+            }
+            line.startsWith(defaultPrefix) -> {
+                if (parseModeToken(line.removePrefix(defaultPrefix)) != null) sawDefault = true
+            }
+            line.equals("No operations.", ignoreCase = true) -> noOps = true
+        }
+    }
+    return when {
+        uidMode != null && uidMode != AppOpsMode.DEFAULT -> uidMode
+        packageMode != null && packageMode != AppOpsMode.DEFAULT -> packageMode
+        uidMode == AppOpsMode.DEFAULT || packageMode == AppOpsMode.DEFAULT -> AppOpsMode.DEFAULT
+        noOps -> AppOpsMode.NO_OPS
+        sawDefault -> AppOpsMode.DEFAULT
+        else -> AppOpsMode.UNAVAILABLE
+    }
+}
+
+private fun modeToken(value: String): String = value.trimStart().takeWhile { it != ';' && !it.isWhitespace() }
+
+private fun parseModeToken(value: String): AppOpsMode? =
+    when (modeToken(value)) {
+        "allow" -> AppOpsMode.ALLOW
+        "ignore" -> AppOpsMode.IGNORE
+        "deny" -> AppOpsMode.DENY
+        "default" -> AppOpsMode.DEFAULT
+        else -> null
+    }
+
+enum class StandbyBucket(val label: String) {
+    EXEMPTED("豁免 (5)"), ACTIVE("活跃 (10)"), WORKING_SET("工作集 (20)"),
+    FREQUENT("常用 (30)"), RARE("很少使用 (40)"), RESTRICTED("受限 (45)"), NEVER("从未使用 (50)")
+}
+
+fun parseStandbyBucket(output: String): StandbyBucket? = when (output.trim().toIntOrNull()) {
+    5 -> StandbyBucket.EXEMPTED
+    10 -> StandbyBucket.ACTIVE
+    20 -> StandbyBucket.WORKING_SET
+    30 -> StandbyBucket.FREQUENT
+    40 -> StandbyBucket.RARE
+    45 -> StandbyBucket.RESTRICTED
+    50 -> StandbyBucket.NEVER
+    else -> null
+}
 
 private const val SERVICE_DUMP_HEADER = "ACTIVITY MANAGER SERVICES"
 private val userSection = Regex("User (\\d+) (.+):")

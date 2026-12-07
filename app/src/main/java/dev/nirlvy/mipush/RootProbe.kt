@@ -12,7 +12,6 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 private const val MAX_BYTES = 256 * 1024
-private val packageNamePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*")
 
 /** Invoked with app_process. Replies contain findings and metadata, never credential values. */
 object RootProbe {
@@ -98,7 +97,9 @@ object RootProbe {
                     val stat = Os.fstat(file.fileDescriptor)
                     if (!S_ISREG(stat.st_mode) || stat.st_nlink != 1L) return Observation(Finding.UNSAFE_TYPE)
                     if (stat.st_uid != uid) return Observation(Finding.OWNER_MISMATCH)
-                    if (stat.st_size !in 1L..MAX_BYTES.toLong()) return Observation(Finding.FORMAT)
+                    if (stat.st_size == 0L) return Observation(Finding.EMPTY_FILE)
+                    if (stat.st_size > MAX_BYTES.toLong()) return Observation(Finding.TOO_LARGE)
+                    if (stat.st_size < 0L) return Observation(Finding.FORMAT)
                     val mtimeMillis = stat.st_mtime.takeIf { it > 0L && it <= Long.MAX_VALUE / 1000L }
                         ?.times(1000L)
                     val bytes = ByteArray(stat.st_size.toInt())

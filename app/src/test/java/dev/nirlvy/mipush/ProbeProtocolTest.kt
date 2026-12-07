@@ -70,6 +70,56 @@ class ProbeProtocolTest {
 
     private val header = "ACTIVITY MANAGER SERVICES (dumpsys activity services)"
 
+    @Test fun appOpsReadsExplicitPackageModesAndIgnoresTiming() {
+        val op = "POST_NOTIFICATION"
+        for ((value, mode) in listOf(
+            "allow; time=+1m ago" to AppOpsMode.ALLOW,
+            "ignore; rejectTime=+2m ago" to AppOpsMode.IGNORE,
+            "deny time=+3m ago" to AppOpsMode.DENY,
+            "default" to AppOpsMode.DEFAULT
+        )) {
+            assertEquals(value, mode, parseAppOpsMode("  $op: $value\r\nDefault mode: allow", op))
+        }
+        assertEquals(AppOpsMode.ALLOW, parseAppOpsMode("$op: allow\nDefault mode: foreground", op))
+    }
+
+    @Test fun appOpsGivesUidOverridePrecedenceOverPackageMode() {
+        val op = "RUN_ANY_IN_BACKGROUND"
+        assertEquals(AppOpsMode.IGNORE, parseAppOpsMode("Uid mode: ignore\n$op: default", op))
+        assertEquals(AppOpsMode.IGNORE, parseAppOpsMode("Uid mode: $op: ignore\n$op: allow", op))
+        assertEquals(AppOpsMode.ALLOW, parseAppOpsMode("Uid mode: $op: allow; time=+1m ago", op))
+        assertEquals(AppOpsMode.ALLOW, parseAppOpsMode("Uid mode: allow time=12:00", op))
+        assertEquals(AppOpsMode.ALLOW, parseAppOpsMode("Uid mode: $op: allow\n$op: deny", op))
+        assertEquals(AppOpsMode.DENY, parseAppOpsMode("Uid mode: $op: default\n$op: deny", op))
+        assertEquals(AppOpsMode.DEFAULT, parseAppOpsMode("Uid mode: default", op))
+    }
+
+    @Test fun appOpsDistinguishesNoRecordsFromDefaultAndUnavailable() {
+        val op = "POST_NOTIFICATION"
+        assertEquals(AppOpsMode.NO_OPS, parseAppOpsMode("  nO oPeRaTiOnS.  ", op))
+        assertEquals(AppOpsMode.NO_OPS, parseAppOpsMode("No operations.\nDefault mode: allow", op))
+        assertEquals(AppOpsMode.DEFAULT, parseAppOpsMode("Default mode: allow", op))
+        for (output in listOf("", "garbage", "RUN_ANY_IN_BACKGROUND: allow",
+            "Uid mode: RUN_ANY_IN_BACKGROUND: allow", "${op}_EXTRA: allow", "$op: foreground",
+            "Uid mode: foreground", "Permission denied", "$op: allow\nPermission Denial: appops",
+            "Error: Unknown operation string: $op")) {
+            assertEquals(output, AppOpsMode.UNAVAILABLE, parseAppOpsMode(output, op))
+        }
+    }
+
+    @Test fun standbyBucketParsesOnlyKnownWholeIntegers() {
+        for ((value, bucket) in mapOf(
+            5 to StandbyBucket.EXEMPTED, 10 to StandbyBucket.ACTIVE, 20 to StandbyBucket.WORKING_SET,
+            30 to StandbyBucket.FREQUENT, 40 to StandbyBucket.RARE, 45 to StandbyBucket.RESTRICTED,
+            50 to StandbyBucket.NEVER
+        )) {
+            assertEquals(bucket, parseStandbyBucket("  $value\r\n"))
+        }
+        for (output in listOf("", "60", "0", "active", "10 20", "10\n20", "10.0", "bucket: 10")) {
+            assertNull(output, parseStandbyBucket(output))
+        }
+    }
+
     @Test fun xmsfRecognizesActiveServicesForTheRequestedUser() {
         for (name in frameworkServices + ".push.service.XMPushService") {
             val dump = "$header\n User 0 active services:\n  * ServiceRecord{c9f8 u0 $XMSF/$name}\n    app=ProcessRecord"

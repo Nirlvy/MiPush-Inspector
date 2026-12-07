@@ -72,39 +72,35 @@ private fun Inspector(model: InspectorModel) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ALL) }
-    var pendingTest by rememberSaveable { mutableStateOf<String?>(null) }
-
-    fun runTest(pkg: String) {
-        if (pkg.isEmpty()) model.runGlobalTest()
-        else model.snapshot?.apps?.find { it.pkg == pkg }?.let(model::runAppTest)
-    }
+    var pendingNotificationTest by rememberSaveable { mutableStateOf(false) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val pkg = pendingTest
-        pendingTest = null
-        if (pkg != null) runTest(pkg)
+        if (pendingNotificationTest) {
+            pendingNotificationTest = false
+            model.runLocalNotificationTest()
+        }
     }
-    val actionsEnabled = !model.busy && !model.actionBusy && pendingTest == null
+    val actionsEnabled = !model.busy && !model.actionBusy && !pendingNotificationTest
 
-    fun testPush(pkg: String) {
+    fun testLocalNotification() {
         if (!actionsEnabled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            pendingTest = pkg
+            pendingNotificationTest = true
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else runTest(pkg)
+        } else model.runLocalNotificationTest()
     }
 
     val app = model.snapshot?.apps?.find { it.pkg == selected }
     if (app != null) {
         BackHandler { selected = null }
         key(app.pkg) {
-            DetailScreen(app, model, actionsEnabled, { selected = null }, { testPush(app.pkg) })
+            DetailScreen(app, model, actionsEnabled, { selected = null })
         }
     } else {
         HomeScreen(model, listState, search, { search = it }, filter,
-            { filter = if (filter == it) ALL else it }, { selected = it }, actionsEnabled, { testPush("") })
+            { filter = if (filter == it) ALL else it }, { selected = it }, actionsEnabled, ::testLocalNotification)
     }
 }
 
@@ -119,7 +115,7 @@ private fun HomeScreen(
     onFilter: (String) -> Unit,
     onSelect: (String) -> Unit,
     actionsEnabled: Boolean,
-    onTest: () -> Unit
+    onLocalNotificationTest: () -> Unit
 ) {
     val scan = model.snapshot
     val apps = scan?.apps.orEmpty()
@@ -161,7 +157,7 @@ private fun HomeScreen(
             }
             if (scan != null) {
                 item(key = "overview") {
-                    OverviewCard(scan, model.phase, filter, onFilter, actionsEnabled, onTest, model.globalReport)
+                    OverviewCard(scan, model, filter, onFilter, actionsEnabled, onLocalNotificationTest)
                 }
                 item(key = "search") { SearchBar(search, onSearch) }
                 item(key = "filters") { Filters(filter, onFilter) }
@@ -179,10 +175,11 @@ private fun HomeScreen(
 
 @Composable
 private fun OverviewCard(
-    scan: Scan, phase: ScanPhase, filter: String, onFilter: (String) -> Unit,
-    actionsEnabled: Boolean, onTest: () -> Unit, report: DiagnosticReport?
+    scan: Scan, model: InspectorModel, filter: String, onFilter: (String) -> Unit,
+    actionsEnabled: Boolean, onLocalNotificationTest: () -> Unit
 ) {
     val framework = scan.framework
+    val phase = model.phase
     val counts = remember(scan.apps) {
         scan.apps.filterNot { it.pending }.groupingBy { it.finding.registration }.eachCount()
     }
@@ -245,8 +242,8 @@ private fun OverviewCard(
                 }
             }
         }
-        ActionButton("测试推送", onTest, Modifier.fillMaxWidth(), enabled = actionsEnabled)
-        if (report != null) ReportToggle(report)
+        ActionButton("框架诊断", model::runFrameworkCheck, Modifier.fillMaxWidth(), enabled = actionsEnabled)
+        FrameworkDiagnosticsPanel(model.globalReport, model.localNotificationResult, actionsEnabled, onLocalNotificationTest)
     }
 }
 
@@ -282,7 +279,7 @@ private fun Filters(filter: String, onFilter: (String) -> Unit) {
 
 @Composable
 private fun DetailScreen(
-    app: AppRecord, model: InspectorModel, actionsEnabled: Boolean, onBack: () -> Unit, onTest: () -> Unit
+    app: AppRecord, model: InspectorModel, actionsEnabled: Boolean, onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val receivers by produceState<Result<List<ReceiverComponent>>?>(null, app.pkg, app.lastUpdateTime) {
@@ -300,7 +297,7 @@ private fun DetailScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             HyperCard { AppIdentity(app, 56.dp) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("测试推送", onTest, Modifier.weight(1f), enabled = actionsEnabled)
+                ActionButton("通道诊断", { model.runAppChannelCheck(app) }, Modifier.weight(1f), enabled = actionsEnabled)
                 ActionButton("清除注册状态", { confirmClear = true }, Modifier.weight(1f), enabled = canClear, destructive = true)
             }
             model.clearFeedback[app.pkg]?.let { result ->
@@ -317,9 +314,6 @@ private fun DetailScreen(
             }
             RegistrationCard(app)
             SdkCard(app, receivers)
-            HyperCard("推送通道说明") {
-                Text(DIAGNOSTIC_NOTE, color = hyperColors.muted, style = MaterialTheme.typography.bodyMedium)
-            }
         }
     }
     if (confirmClear) {
@@ -339,10 +333,10 @@ private fun RegistrationCard(app: AppRecord) {
             style = MaterialTheme.typography.bodyMedium)
         if (!app.pending) {
             HorizontalDivider(color = hyperColors.hairline)
-            Text(time?.full ?: "无记录", style = MaterialTheme.typography.titleSmall)
-            if (time != null) {
-                if (time.relative.isNotEmpty()) Text(time.relative, color = hyperColors.muted, style = MaterialTheme.typography.bodySmall)
-                Text("来源：mipush.xml 最后修改时间", color = hyperColors.muted, style = MaterialTheme.typography.bodySmall)
+            Text("注册文件最后修改时间", style = MaterialTheme.typography.titleSmall)
+            Text(time?.full ?: "无记录", color = hyperColors.muted, style = MaterialTheme.typography.bodyMedium)
+            if (time != null && time.relative.isNotEmpty()) {
+                Text(time.relative, color = hyperColors.muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

@@ -190,27 +190,45 @@ internal fun ActionButton(
 internal fun ReportContent(report: DiagnosticReport) {
     Text(report.subtitle, color = hyperColors.muted, style = MaterialTheme.typography.bodySmall)
     for (step in report.steps) {
-        val (label, colors) = when (step.status) {
-            StepStatus.PASS -> "通过" to hyperColors.green
-            StepStatus.WARN -> "提示" to hyperColors.amber
-            StepStatus.FAIL -> "异常" to hyperColors.red
-            StepStatus.INFO -> "信息" to hyperColors.slate
-        }
         HorizontalDivider(color = hyperColors.hairline)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(step.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Pill(label, colors)
-        }
-        Text(step.detail, color = hyperColors.muted, style = MaterialTheme.typography.bodyMedium)
+        DiagnosticStepContent(step)
     }
     Text(report.note, color = hyperColors.muted, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-internal fun ReportToggle(report: DiagnosticReport) {
+private fun DiagnosticStepContent(step: DiagnosticStep) {
+    val (label, colors) = when (step.status) {
+        StepStatus.PASS -> "通过" to hyperColors.green
+        StepStatus.WARN -> "提示" to hyperColors.amber
+        StepStatus.FAIL -> "异常" to hyperColors.red
+        StepStatus.INFO -> "信息" to hyperColors.slate
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(step.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Pill(label, colors)
+    }
+    Text(step.detail, color = hyperColors.muted, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+internal fun FrameworkDiagnosticsPanel(
+    report: DiagnosticReport?, localResult: DiagnosticStep?, actionsEnabled: Boolean, onLocalNotificationTest: () -> Unit
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (expanded) "收起推送诊断结果" else "查看推送诊断结果")
+        Text(if (expanded) "收起框架诊断结果" else "查看框架诊断结果")
     }
-    if (expanded) ReportContent(report)
+    if (expanded) {
+        if (report != null) ReportContent(report)
+        Button(
+            onClick = onLocalNotificationTest, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = actionsEnabled, shape = CircleShape, colors = ButtonDefaults.buttonColors(
+                containerColor = hyperColors.primaryContainer, contentColor = hyperColors.blue.text
+            )
+        ) {
+            Text("本机通知栏测试", fontWeight = FontWeight.SemiBold)
+        }
+        if (localResult != null) DiagnosticStepContent(localResult)
+    }
 }

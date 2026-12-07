@@ -26,7 +26,7 @@ check() {
         adb shell -T "CLASSPATH='$installed' exec app_process /system/bin dev.nirlvy.mipush.RootProbe" |
         tr -d '\r')
     expected=$(printf 'READY\n%s\t%s' "$target_pkg" "$1")
-    if [[ $1 == INVALID ]]; then
+    if [[ $1 == VALID || $1 == INVALID || $1 == UNSPECIFIED ]]; then
         mtime=$(app_shell "stat -c %Y $prefs" | tr -d '\r')
         [[ $mtime =~ ^[0-9]+$ && $mtime -gt 0 ]]
         expected+=$(printf '\t%s' "$((mtime * 1000))")
@@ -57,6 +57,17 @@ other_uid=$(adb shell pm list packages -U "$other" | tr -d '\r' | sed -n 's/^pac
 check MISSING "$other" "$other_uid"
 app_shell 'mkdir -p shared_prefs'
 check MISSING
+app_shell ": > $prefs"
+check EMPTY_FILE
+printf '%s' '<map><string name="regId">fixture</string><boolean name="valid" value="true"/><string name="hybrid_app_info">{&quot;app&quot;:&quot;demo&quot;}&#10;</string><string name="a&amp;b">ok</string></map>' |
+    adb shell -T "run-as $pkg sh -c 'cat > $prefs'"
+check VALID
+printf '%s' '<map><string name="regId">fixture</string><string name="&custom;"/></map>' |
+    adb shell -T "run-as $pkg sh -c 'cat > $prefs'"
+check FORMAT
+printf '%s' '<map><string name="regId">fixture</string><string name="&#0;"/></map>' |
+    adb shell -T "run-as $pkg sh -c 'cat > $prefs'"
+check FORMAT
 printf '%s' '<map><string name="regId">fixture</string><string name="appToken">private-fixture</string><boolean name="valid" value="false"/></map>' |
     adb shell -T "run-as $pkg sh -c 'cat > $prefs'"
 check INVALID

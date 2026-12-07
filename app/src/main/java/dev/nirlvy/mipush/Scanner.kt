@@ -202,7 +202,7 @@ private fun runProbe(
 }
 
 @Suppress("DEPRECATION")
-private fun currentPackage(context: Context, pkg: String): PackageInfo? = try {
+internal fun currentPackage(context: Context, pkg: String): PackageInfo? = try {
     context.packageManager.getPackageInfo(pkg, 0)
 } catch (_: PackageManager.NameNotFoundException) {
     null

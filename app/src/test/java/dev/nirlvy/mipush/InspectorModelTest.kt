@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,7 @@ class InspectorModelTest {
     private val history = Observation(Finding.VALID, 42L)
     private val completed = inventory.copy(apps = inventory.apps.map { it.copy(observation = history, pending = false) })
     private val cleared = Observation(Finding.MISSING)
+    private val frameworkReport = DiagnosticReport("框架诊断", "当前用户", emptyList(), "")
 
     private fun model(
         scope: CoroutineScope,
@@ -28,7 +30,12 @@ class InspectorModelTest {
     ) = InspectorModel(
         inventory = inventory, complete = complete,
         clear = { _, _ -> ClearActionResult(ClearStatus.CLEARED, 1, "已清除", cleared) },
-        globalTest = { error("Unexpected global test") }, appTest = { _, _ -> error("Unexpected app test") },
+        frameworkCheck = { frameworkReport },
+        appChannelCheck = { row, _ ->
+            DiagnosticReport("通道诊断", row.label,
+                listOf(DiagnosticStep("本地注册记录", row.finding.registration.label, StepStatus.INFO)), "")
+        },
+        localNotificationTest = { DiagnosticStep("本机通知栏测试", "已提交通知，请查看通知栏", StepStatus.PASS) },
         scope = scope
     )
 
@@ -95,5 +102,33 @@ class InspectorModelTest {
         assertEquals(history, rows.single { it.pkg == other.pkg }.observation)
         assertTrue(rows.none { it.pending })
         assertEquals(listOf(other.pkg, app.pkg), rows.map { it.pkg })
+    }
+
+    @Test fun diagnosticsAreInvalidatedAfterClearAndRefresh() = runBlocking {
+        val model = model(this)
+        yield()
+        model.runFrameworkCheck()
+        yield()
+        model.runAppChannelCheck(app)
+        yield()
+        model.runAppChannelCheck(otherApp)
+        yield()
+        assertEquals(frameworkReport, model.globalReport)
+        assertEquals("曾注册", model.appReports.getValue(app.pkg).steps.single().detail)
+        assertEquals(setOf(app.pkg, other.pkg), model.appReports.keys)
+        assertNull(model.localNotificationResult)
+
+        model.clearAppRegistration(app, forceStop = true)
+        yield()
+        assertEquals(setOf(other.pkg), model.appReports.keys)
+        assertEquals(cleared, model.snapshot!!.apps.single { it.pkg == app.pkg }.observation)
+        model.runAppChannelCheck(app)
+        yield()
+        assertEquals("未发现", model.appReports.getValue(app.pkg).steps.single().detail)
+
+        model.refresh()
+        yield()
+        assertTrue(model.appReports.isEmpty())
+        assertNull(model.globalReport)
     }
 }
