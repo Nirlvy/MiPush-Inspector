@@ -42,20 +42,25 @@ object RootProbe {
 
     // Hold each directory open while traversing its children. Reject app-controlled links,
     // special files and unexpected owners before reading any contents.
-    private inline fun <T> opened(path: String, flags: Int, block: (ParcelFileDescriptor) -> T): T {
-        val fd = Os.open(path, O_RDONLY or O_NOFOLLOW or O_CLOEXEC or O_NONBLOCK or flags, 0)
+    private inline fun <T> opened(path: String, block: (ParcelFileDescriptor) -> T): T {
+        val fd = Os.open(path, O_RDONLY or O_NOFOLLOW or O_CLOEXEC or O_NONBLOCK, 0)
         return try { ParcelFileDescriptor.dup(fd).use(block) } finally { Os.close(fd) }
     }
 
-    private fun readApp(path: String, uid: Int): Finding = opened(path, O_DIRECTORY) { app ->
-        if (Os.fstat(app.fileDescriptor).st_uid != uid) return Finding.ACCESS
+    private fun ownedDirectory(dir: ParcelFileDescriptor, uid: Int): Boolean {
+        val stat = Os.fstat(dir.fileDescriptor)
+        return S_ISDIR(stat.st_mode) && stat.st_uid == uid
+    }
+
+    private fun readApp(path: String, uid: Int): Finding = opened(path) { app ->
+        if (!ownedDirectory(app, uid)) return Finding.ACCESS
         val appRef = "/proc/self/fd/${app.fd}"
         try {
-            opened("$appRef/shared_prefs", O_DIRECTORY) { prefs ->
-                if (Os.fstat(prefs.fileDescriptor).st_uid != uid) return Finding.ACCESS
+            opened("$appRef/shared_prefs") { prefs ->
+                if (!ownedDirectory(prefs, uid)) return Finding.ACCESS
                 val dir = "/proc/self/fd/${prefs.fd}"
                 if (hasBackup(dir)) return Finding.BACKUP
-                val result = opened("$dir/mipush.xml", 0) { file ->
+                val result = opened("$dir/mipush.xml") { file ->
                     val stat = Os.fstat(file.fileDescriptor)
                     if (!S_ISREG(stat.st_mode) || stat.st_uid != uid || stat.st_nlink != 1L) return Finding.ACCESS
                     if (stat.st_size !in 1L..MAX_BYTES.toLong()) return Finding.FORMAT

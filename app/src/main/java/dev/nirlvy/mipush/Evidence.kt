@@ -24,6 +24,7 @@ fun inspectPreferences(input: InputStream, parser: XmlPullParser): Finding {
     var idPresent: Boolean? = null
     var valid: Boolean? = null
     var sawMap = false
+    var closedMap = false
     return try {
         if (parser.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
@@ -32,6 +33,8 @@ fun inspectPreferences(input: InputStream, parser: XmlPullParser): Finding {
         while (true) {
             when (parser.nextToken()) {
                 XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> return Finding.FORMAT
+                XmlPullParser.END_TAG -> if (parser.depth == 1 && parser.name == "map") closedMap = true
+                XmlPullParser.TEXT -> if (parser.depth <= 1 && !parser.isWhitespace) return Finding.FORMAT
                 XmlPullParser.START_TAG -> {
                     if (parser.depth == 1) {
                         if (sawMap || parser.name != "map") return Finding.FORMAT
@@ -56,7 +59,7 @@ fun inspectPreferences(input: InputStream, parser: XmlPullParser): Finding {
             }
         }
         when {
-            !sawMap -> Finding.FORMAT
+            !closedMap -> Finding.FORMAT
             idPresent != true -> Finding.EMPTY
             valid == true -> Finding.VALID
             valid == false -> Finding.INVALID
