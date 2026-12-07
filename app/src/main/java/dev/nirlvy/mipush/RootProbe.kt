@@ -32,6 +32,8 @@ object RootProbe {
             }
             val result = try {
                 readApp("$base/${uid / 100000}/$pkg", uid)
+            } catch (error: ErrnoException) {
+                classifyError(error, Finding.DIRECTORY_MISSING)
             } catch (_: Exception) {
                 Finding.ACCESS
             }
@@ -47,22 +49,34 @@ object RootProbe {
         return try { ParcelFileDescriptor.dup(fd).use(block) } finally { Os.close(fd) }
     }
 
-    private fun ownedDirectory(dir: ParcelFileDescriptor, uid: Int): Boolean {
+    private fun classifyError(error: ErrnoException, missing: Finding): Finding = when (error.errno) {
+        ENOENT -> missing
+        EACCES, EPERM -> Finding.DENIED
+        ELOOP, ENOTDIR -> Finding.UNSAFE_TYPE
+        else -> Finding.ACCESS
+    }
+
+    private fun directoryProblem(dir: ParcelFileDescriptor, uid: Int): Finding? {
         val stat = Os.fstat(dir.fileDescriptor)
-        return S_ISDIR(stat.st_mode) && stat.st_uid == uid
+        return when {
+            !S_ISDIR(stat.st_mode) -> Finding.UNSAFE_TYPE
+            stat.st_uid != uid -> Finding.OWNER_MISMATCH
+            else -> null
+        }
     }
 
     private fun readApp(path: String, uid: Int): Finding = opened(path) { app ->
-        if (!ownedDirectory(app, uid)) return Finding.ACCESS
+        directoryProblem(app, uid)?.let { return it }
         val appRef = "/proc/self/fd/${app.fd}"
         try {
             opened("$appRef/shared_prefs") { prefs ->
-                if (!ownedDirectory(prefs, uid)) return Finding.ACCESS
+                directoryProblem(prefs, uid)?.let { return it }
                 val dir = "/proc/self/fd/${prefs.fd}"
                 if (hasBackup(dir)) return Finding.BACKUP
                 val result = opened("$dir/mipush.xml") { file ->
                     val stat = Os.fstat(file.fileDescriptor)
-                    if (!S_ISREG(stat.st_mode) || stat.st_uid != uid || stat.st_nlink != 1L) return Finding.ACCESS
+                    if (!S_ISREG(stat.st_mode) || stat.st_nlink != 1L) return Finding.UNSAFE_TYPE
+                    if (stat.st_uid != uid) return Finding.OWNER_MISMATCH
                     if (stat.st_size !in 1L..MAX_BYTES.toLong()) return Finding.FORMAT
                     val bytes = ByteArray(stat.st_size.toInt())
                     var offset = 0
@@ -77,7 +91,7 @@ object RootProbe {
                 if (hasBackup(dir)) Finding.BACKUP else result
             }
         } catch (error: ErrnoException) {
-            if (error.errno == ENOENT) Finding.MISSING else Finding.ACCESS
+            classifyError(error, Finding.MISSING)
         }
     }
 

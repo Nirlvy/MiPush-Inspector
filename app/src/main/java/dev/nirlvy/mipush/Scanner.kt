@@ -16,7 +16,8 @@ data class AppRecord(
     val pkg: String, val label: String, val components: List<String>, val finding: Finding
 )
 data class Scan(val apps: List<AppRecord>, val framework: String, val root: String)
-private data class Target(val pkg: String, val uid: Int, val storage: String)
+internal data class Target(val pkg: String, val uid: Int, val storage: String)
+internal data class ProbeResult(val observations: Map<String, Finding>, val status: String)
 
 @Suppress("DEPRECATION")
 suspend fun scan(context: Context): Scan = withContext(Dispatchers.IO) {
@@ -36,7 +37,9 @@ suspend fun scan(context: Context): Scan = withContext(Dispatchers.IO) {
         }
         Target(pkg, app.uid, storage)
     }
-    val (observations, root) = probe(context.applicationInfo.sourceDir, targets)
+    val (observations, root) = checkTargets(targets) { batch, global ->
+        probe(context.applicationInfo.sourceDir, batch, global)
+    }
     val supported = targets.mapTo(hashSetOf()) { it.pkg }
     val apps = packages.map { info ->
         val pkg = info.packageName
@@ -47,7 +50,7 @@ suspend fun scan(context: Context): Scan = withContext(Dispatchers.IO) {
         }
         AppRecord(pkg, info.applicationInfo?.loadLabel(pm)?.toString() ?: pkg,
             names.filter { it in sdkComponents }.distinct().sorted(),
-            observations[pkg] ?: if (pkg in supported) Finding.NO_ROOT else Finding.ACCESS)
+            observations[pkg] ?: if (pkg in supported) Finding.NO_ROOT else Finding.UNSUPPORTED_PATH)
     }.sortedWith(compareBy({ it.finding.registration.ordinal }, { it.label }, { it.pkg }))
     Scan(apps, frameworkSummary(packages.find { it.packageName == XMSF }), root)
 }
@@ -64,13 +67,28 @@ private fun frameworkSummary(info: PackageInfo?): String {
     ).joinToString("\n")
 }
 
-private fun probe(apk: String, targets: List<Target>): Pair<Map<String, Finding>, String> {
+// Some su implementations inherit Android's per-app data-directory view even with UID 0.
+// Only a missing top-level app directory warrants another lookup in su's global view.
+internal fun checkTargets(targets: List<Target>, read: (List<Target>, Boolean) -> ProbeResult): ProbeResult {
+    if (targets.isEmpty()) return ProbeResult(emptyMap(), "没有可检查的标准数据目录")
+    val initial = read(targets, false)
+    val hidden = targets.filter { initial.observations[it.pkg] == Finding.DIRECTORY_MISSING }
+    if (hidden.isEmpty()) return initial
+    val retry = read(hidden, true)
+    val recovered = retry.observations.values.count { it.registration != Registration.UNREADABLE }
+    val note = if (retry.observations.isEmpty()) "全局视图复查未取得结果"
+        else "全局视图复查 ${retry.observations.size}/${hidden.size} 个，新增可判定 $recovered 个"
+    return ProbeResult(initial.observations + retry.observations, "${initial.status} · $note")
+}
+
+private fun probe(apk: String, targets: List<Target>, global: Boolean): ProbeResult {
     val quotedApk = "'" + apk.replace("'", "'\\''") + "'"
     val command = "CLASSPATH=$quotedApk exec /system/bin/app_process /system/bin dev.nirlvy.mipush.RootProbe"
     val process = try {
-        ProcessBuilder("su", "-c", command).redirectError(File("/dev/null")).start()
+        val args = if (global) listOf("su", "--mount-master", "-c", command) else listOf("su", "-c", command)
+        ProcessBuilder(args).redirectError(File("/dev/null")).start()
     } catch (_: IOException) {
-        return emptyMap<String, Finding>() to "无法启动 su"
+        return ProbeResult(emptyMap(), "无法启动 su")
     }
     val results = ConcurrentHashMap<String, Finding>()
     val expected = targets.mapTo(hashSetOf()) { it.pkg }
@@ -114,7 +132,7 @@ private fun probe(apk: String, targets: List<Target>): Pair<Map<String, Finding>
         !finished -> "Root 检查超时"
         !ready.get() -> "未获 Root 或助手启动失败"
         results.size != targets.size || process.exitValue() != 0 -> "Root 检查部分完成"
-        else -> "Root 只读检查完成"
+        else -> "Root 已授权"
     }
-    return results.toMap() to status
+    return ProbeResult(results.toMap(), status)
 }

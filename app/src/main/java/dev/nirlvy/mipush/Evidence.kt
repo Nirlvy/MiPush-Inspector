@@ -14,6 +14,11 @@ enum class Finding(val registration: Registration, val detail: String) {
     EMPTY(Registration.ABSENT, "已读取标准文件，未发现非空 regId"),
     MISSING(Registration.ABSENT, "应用目录可访问，未发现标准文件"),
     NO_ROOT(Registration.UNREADABLE, "Root 助手不可用或扫描中断"),
+    DIRECTORY_MISSING(Registration.UNREADABLE, "Root 视图内未找到应用数据目录（ENOENT）"),
+    DENIED(Registration.UNREADABLE, "系统拒绝了只读访问（EACCES / EPERM）"),
+    UNSUPPORTED_PATH(Registration.UNREADABLE, "系统未报告受支持的默认数据目录"),
+    OWNER_MISMATCH(Registration.UNREADABLE, "目录或文件的属主与应用 UID 不一致"),
+    UNSAFE_TYPE(Registration.UNREADABLE, "路径含符号链接、非预期文件类型或多重硬链接"),
     ACCESS(Registration.UNREADABLE, "应用目录或标准文件无法安全读取"),
     FORMAT(Registration.UNREADABLE, "文件不完整、格式异常或超过读取上限"),
     BACKUP(Registration.UNREADABLE, "存在偏好备份，当前快照不确定")

@@ -112,7 +112,24 @@ private fun Inspector(model: InspectorModel) {
             item { Section("当前 Android 用户", "开始后会请求 Root，只读检查各应用的标准注册记录。拒绝授权仍可查看 SDK 组件和系统框架信息。") }
         } else {
             item { Section("小米服务框架", snapshot.framework + "\n实时通道 · 未知") }
-            item { Text("${snapshot.root}  ·  共 ${apps.size} 个应用", style = MaterialTheme.typography.titleSmall) }
+            item {
+                val failures = remember(apps) {
+                    apps.map { it.finding }.filter { it.registration == Registration.UNREADABLE }
+                        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+                }
+                val unreadable = failures.sumOf { it.value }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(snapshot.root, style = MaterialTheme.typography.titleSmall)
+                    Text("注册记录可判定 ${apps.size - unreadable}/${apps.size} · 不可读取 $unreadable")
+                    if (failures.isNotEmpty()) {
+                        var expanded by rememberSaveable { mutableStateOf(false) }
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (expanded) "收起读取失败原因" else "查看读取失败原因")
+                        }
+                        if (expanded) failures.forEach { (reason, count) -> Text("$count 个 · ${reason.detail}") }
+                    }
+                }
+            }
             item {
                 OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("搜索应用名或包名") })
