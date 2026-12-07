@@ -43,7 +43,7 @@ object RootProbe {
     // Hold each directory open while traversing its children. Reject app-controlled links,
     // special files and unexpected owners before reading any contents.
     private inline fun <T> opened(path: String, block: (ParcelFileDescriptor) -> T): T {
-        val fd = Os.open(path, O_RDONLY or O_NOFOLLOW or O_CLOEXEC or O_NONBLOCK, 0)
+        val fd = Os.open(path, O_RDONLY or O_NOFOLLOW or O_NONBLOCK, 0)
         return try { ParcelFileDescriptor.dup(fd).use(block) } finally { Os.close(fd) }
     }
 
