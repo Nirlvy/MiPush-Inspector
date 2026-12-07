@@ -24,6 +24,8 @@ enum class Finding(val registration: Registration, val detail: String) {
     BACKUP(Registration.UNREADABLE, "存在偏好备份，当前快照不确定")
 }
 
+data class Observation(val finding: Finding, val prefsModifiedAtMillis: Long? = null)
+
 /** Accept only direct, typed SharedPreferences entries. Consume the entire document before deciding. */
 fun inspectPreferences(input: InputStream, parser: XmlPullParser): Finding {
     var idPresent: Boolean? = null

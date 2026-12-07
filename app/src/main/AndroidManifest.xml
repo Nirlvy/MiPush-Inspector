@@ -3,8 +3,9 @@
     <!-- An inventory must also cover apps with no public MiPush receiver or launcher activity. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:label="MiPush 检测" android:icon="@drawable/ic_inspector"
-        android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:allowBackup="false" android:theme="@style/Theme.MiPushInspector">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
